@@ -126,12 +126,10 @@ Firefox-based with anti-detection. Bypasses Google captcha.
 ## Testing
 
 ```bash
-npm test                          # All tests (unit + e2e + plugin)
-npm run test:plugins              # All plugin tests
-npm run test:e2e                  # E2E tests
-npm run test:live                 # Live Google tests
-npm run test:debug                # With server output
-npx jest plugins/youtube          # Single plugin's tests
+npm run build                     # Type-check and compile the OpenClaw plugin
+npm run generate-openapi          # Refresh the committed API specification
+npm test                          # Unit, package-integrity, and OpenAPI tests
+npx jest tests/unit/openapi.test.js
 ```
 
 ## Docker
@@ -233,16 +231,15 @@ app.post('/tabs/:tabId/click', async (req, res) => {
 
 ## Telemetry
 
-**No credentials are embedded in this package.** `lib/reporter.js` is a stateless HTTP client that sends anonymized crash/hang telemetry to a Cloudflare Worker endpoint (`goliath-telemetry.mechanica.workers.dev`). The endpoint holds the GitHub App credentials as environment secrets -- see `workers/crash-reporter/index.ts`. The source is in-repo and auditable.
+**No credentials are embedded in this package.** When explicitly enabled, `lib/reporter.js` sends anonymized crash/hang telemetry to a configurable relay. The relay implementation is operated separately and is not included in this repository.
 
 - **Architecture**: `lib/reporter.js` (client, no secrets, no `fs`) -> POST -> Cloudflare Worker endpoint -> GitHub Issues
 - **`lib/reporter.js`** has ZERO credentials, ZERO private keys, ZERO `fs` imports. It only does `fetch()` to the telemetry endpoint.
 - **`lib/resources.js`** handles `fs`-based resource snapshots (reading /proc on Linux) -- separated from reporter.js so no file-read + network-send pattern exists in any single file. No `child_process` import.
 - **Anonymization** is in `lib/reporter.js` L28-290 -- text scrubbing (`anonymize()`), URL anonymization (`createUrlAnonymizer()`), and tab health tracking (`createTabHealthTracker()`)
 - **Public domain list** (~120 entries) determines which domains are shown verbatim vs HMAC-hashed
-- **Tests**: `tests/unit/crashRelay.test.js` (telemetry client), `tests/unit/crashRelayWorker.test.js` (worker contract), `tests/unit/noSecrets.test.js` (asserts no key material in shipped files)
-- Self-hosted endpoint: see README "Self-hosted telemetry endpoint" section
-- Disable with `GOLIATH_CRASH_REPORT_ENABLED=false`
+- Reporting is disabled by default. Enable with `GOLIATH_CRASH_REPORT_ENABLED=true`.
+- Override the relay with `GOLIATH_CRASH_REPORT_URL` for a self-hosted endpoint.
 
 ## Code Separation Conventions
 
@@ -439,12 +436,16 @@ Both are run by `scripts/install-plugin-deps.sh` during Docker build.
 {
   "id": "goliath",
   "name": "Goliath",
-  "version": "1.5.2",
-  "plugins": ["youtube"]
+  "version": "1.11.2",
+  "plugins": {
+    "youtube": { "enabled": true },
+    "persistence": { "enabled": true },
+    "vnc": { "enabled": false, "resolution": "1920x1080" }
+  }
 }
 ```
 
-- **`plugins`** -- array of plugin directory names to load. Only these are loaded at startup and have deps installed during build.
+- **`plugins`** -- an object with per-plugin settings, or a backward-compatible array of names. Only enabled/listed plugins load at startup and have dependencies installed during a Docker build.
 - If the file is missing or has no `plugins` key, **all** plugins in `plugins/` are loaded (backward-compatible).
 - This is goliath's own config. `openclaw.plugin.json` is separate -- it tells the OpenClaw Gateway how to configure goliath as an external service.
 

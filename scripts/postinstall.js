@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Postinstall: download Goliath binaries and verify the cache is populated.
 //
-// Why a script instead of an inline `npx goliath-js fetch`:
+// Why a script instead of an inline `npx camoufox-js fetch`:
 //   1. Cross-platform: avoids POSIX-only `VAR= cmd` shell syntax (Windows
 //      cmd.exe does not honor it).
 //   2. Defends against PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 inherited from
-//      the user's shell or a CI/Docker base image. `goliath-js` honors
+//      the user's shell or a CI/Docker base image. `camoufox-js` honors
 //      that flag by convention (same env name as `playwright`'s skip flag),
 //      which leaves the binary cache empty and makes the server crash at
 //      runtime with "Version information not found".
@@ -28,20 +28,21 @@ import { pathToFileURL } from 'node:url';
 const EXTERNAL_EXECUTABLE_ENV_VARS = [
   'GOLIATH_EXECUTABLE',
   'GOLIATH_EXECUTABLE_PATH',
-  'GOLIATH_EXECUTABLE_PATH',
+  'CAMOUFOX_EXECUTABLE',
+  'CAMOUFOX_EXECUTABLE_PATH',
+  'CAMOFOX_EXECUTABLE_PATH',
 ];
 
 function goliathCacheDir() {
   const home = homedir();
   const plat = platform();
-  if (plat === 'darwin') return join(home, 'Library', 'Caches', 'goliath');
+  if (plat === 'darwin') return join(home, 'Library', 'Caches', 'camoufox');
   if (plat === 'win32') {
-    // Matches goliath-js/dist/pkgman.js:246 which nests the app name twice:
-    // %LOCALAPPDATA%\goliath\goliath\Cache
+    // Matches camoufox-js/dist/pkgman.js, which nests the app name twice.
     const base = process.env.LOCALAPPDATA || join(home, 'AppData', 'Local');
-    return join(base, 'goliath', 'goliath', 'Cache');
+    return join(base, 'camoufox', 'camoufox', 'Cache');
   }
-  return join(process.env.XDG_CACHE_HOME || join(home, '.cache'), 'goliath');
+  return join(process.env.XDG_CACHE_HOME || join(home, '.cache'), 'camoufox');
 }
 
 function warn(message) {
@@ -51,7 +52,7 @@ function warn(message) {
 function fail(message) {
   warn(message);
   warn('The Goliath browser binary may not have been downloaded.');
-  warn('Run `npx goliath-js fetch` manually before starting the server.');
+  warn('Run `npx camoufox-js fetch` manually before starting the server.');
   process.exit(0);
 }
 
@@ -77,8 +78,13 @@ function assertExternalExecutable(path) {
 }
 
 export async function main() {
-  // Skip binary download entirely when GOLIATH_SKIP_DOWNLOAD is set.
-  if (process.env.GOLIATH_SKIP_DOWNLOAD === '1' || process.env.GOLIATH_SKIP_DOWNLOAD === 'true') {
+  // Keep the public Goliath switch and accept the upstream compatibility name.
+  if (
+    process.env.GOLIATH_SKIP_DOWNLOAD === '1' ||
+    process.env.GOLIATH_SKIP_DOWNLOAD === 'true' ||
+    process.env.CAMOFOX_SKIP_DOWNLOAD === '1' ||
+    process.env.CAMOFOX_SKIP_DOWNLOAD === 'true'
+  ) {
     process.stderr.write('[goliath] postinstall: skipping binary download (GOLIATH_SKIP_DOWNLOAD=1)\n');
     return;
   }
@@ -108,14 +114,14 @@ export async function main() {
   delete childEnv.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD;
 
   const isWindows = platform() === 'win32';
-  const result = run(isWindows ? 'npx.cmd' : 'npx', ['goliath-js', 'fetch'], {
+  const result = run(isWindows ? 'npx.cmd' : 'npx', ['camoufox-js', 'fetch'], {
     stdio: 'inherit',
     env: childEnv,
     shell: isWindows,
   });
 
   if (result.error) fail(`failed to spawn npx: ${result.error.message}`);
-  if (result.status !== 0) fail(`\`npx goliath-js fetch\` exited with code ${result.status}`);
+  if (result.status !== 0) fail(`\`npx camoufox-js fetch\` exited with code ${result.status}`);
 
   if (!existsSync(versionFile)) {
     warn('Goliath cache not populated after fetch.');
@@ -124,7 +130,7 @@ export async function main() {
     warn('    - Network failure during binary download (check your connection)');
     warn('    - GitHub API rate limit — set GITHUB_TOKEN in your env and retry');
     warn('    - PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD re-exported by a wrapping process');
-    warn('  Manual fix:  npx goliath-js fetch');
+    warn('  Manual fix:  npx camoufox-js fetch');
   }
 }
 

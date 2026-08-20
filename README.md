@@ -1,64 +1,78 @@
 # Goliath by Mechanica Labs
 
-![Goliath logo](assets/goliath-logo.jpg)
+![Goliath social preview](assets/goliath-social-preview-1280x640.png)
 
-**Goliath** is the ultimate agent‑first, headless browser platform built on Mechanica Labs' pioneering multi‑tab SSO and multi‑core manipulation. It brings the concepts of the Mechanica Engine – a UI/control layer that treats a browser as a first‑class resource – into an extensible, developer‑friendly package. With built‑in multi‑tab SSO hand‑off, a modular MCP surface, and lightweight CAPTCHA handling, Goliath lets you prototype, test, and deploy web‑automation workflows in minutes.
+Goliath is an agent-first browser automation server built on the Camoufox Firefox runtime. It provides isolated user sessions, multi-tab workflows, accessibility snapshots with stable element references, an OpenClaw plugin, and a REST/OpenAPI surface.
 
-## Why Mechanica?  The legacy that powers Goliath
+## Quick start
 
-Mechanica Labs has spent the last decade building an *agent‑first* vision of the web.  The core ideas – **multi‑tab state isolation**, **tab‑handoff with authentication flows**, and a **MCP surface** that treats the browser as a programmable API – are at the heart of Goliath.  The original mechanisms were designed to solve the challenge of navigating complex, multi‑step web flows (e.g. SSO, onboarding, payments) without the fragility of traditional Selenium or Playwright scripts.
-
-A key feature is work‑flow‑oriented SSO that opens a temporary child tab, waits for the `?code=` callback, copies session cookies back to the original tab, and then closes the temporary tab – all in a single, idempotent API call.
-
-## NVIDIA SSO Demo
-The NVIDIA SSO flow is a real‑world use case that showcases the power of the hand‑off endpoint.  From a short snippet you can:
+Requires Node.js 22 or newer.
 
 ```bash
-curl -X POST http://localhost:3000/tabs/123/sso-handoff \
+git clone https://github.com/Mechanica-Labs/goliath.git
+cd goliath
+npm install
+npm start
+```
+
+The server listens on `http://localhost:9377`. API documentation is available at `http://localhost:9377/docs`, and the machine-readable specification is at `/openapi.json`.
+
+```bash
+# Create a tab
+curl -sS -X POST http://localhost:9377/tabs \
   -H 'Content-Type: application/json' \
-  -d '{"verifyUrl": "https://developer.nvidia.com/login", "waitPattern": "code="}'
+  -d '{"userId":"agent1","sessionKey":"demo","url":"https://example.com"}'
+
+# Use the returned tabId
+curl -sS 'http://localhost:9377/tabs/TAB_ID/snapshot?userId=agent1'
 ```
 
-The API returns a *cookie* string and the child tab is cleaned up automatically.  See the **quick‑start** section for how to consume these cookies in your own Goliath instance.
+The normal interaction loop is: create a tab, navigate, request a snapshot, act using element references such as `e1`, then request a fresh snapshot after navigation.
 
-## Quick‑Start
+## Security
+
+Set `GOLIATH_ACCESS_KEY` before exposing Goliath beyond a trusted loopback or private network. Send it as `Authorization: Bearer <key>`. Sensitive cookie and trace endpoints can additionally use `GOLIATH_API_KEY`; administrative shutdown can use `GOLIATH_ADMIN_KEY`.
+
+Crash and hang reporting is disabled by default. To opt in to anonymized reports sent to the configured telemetry relay:
 
 ```bash
-# Install
-npm install @mech/goliath
-
-# Spin up a Goliath instance
-const {Goliath} = require('@mech/goliath')
-const g = new Goliath({ headless: true })
-
-// Launch a browser, execute the NVIDIA SSO hand‑off
-const cookies = await g.ssoHandoff('123', {
-  verifyUrl: 'https://developer.nvidia.com/login',
-  waitPattern: 'code='
-})
-
-console.log('Got cookies:', cookies)
+export GOLIATH_CRASH_REPORT_ENABLED=true
 ```
 
-You can then use the returned cookies to drive any subsequent navigation: `g.goto('https://developer.nvidia.com/account')`.
+## Browser runtime
 
-## Built on great open‑source shoulders
+The product and API are named Goliath; the downloadable browser runtime is provided by the public `camoufox-js` package. `npm install` downloads the compatible runtime. To skip that download in CI, set `GOLIATH_SKIP_DOWNLOAD=1`.
 
-- **Goliath** – A headless browser engine that ensures a consistent rendering environment. [(GitHub)](https://github.com/mechanica/goliath)
-- **@mechanica/goliath** – A lightweight API that makes Goliath usable from JavaScript. [(GitHub)](https://github.com/mechanica/goliath)
-- **Playwright‑core** – The base of AWS‑unified browser automation. [(GitHub)](https://github.com/microsoft/playwright)
-- **swagger‑jsdoc** – Auto‑generated REST API documentation for Goliath. [(GitHub)](https://github.com/Surnet/swagger-jsdoc)
+An existing compatible executable can be supplied with `GOLIATH_EXECUTABLE`. The legacy `CAMOUFOX_EXECUTABLE`, `CAMOUFOX_EXECUTABLE_PATH`, and `CAMOFOX_EXECUTABLE_PATH` aliases are also accepted.
 
-All components are licensed under MIT, permitting broad commercial and community use.
+## Plugins
 
----
+Bundled plugins provide YouTube transcript extraction, persistent session storage, and optional VNC access. Enable or configure them in `goliath.config.json`.
 
-## Documentation
-Full API docs are generated automatically with [Swagger JSDoc].  Visit the `/docs` endpoint on a running instance for a live walkthrough.
+```bash
+npm run plugin list
+npm run plugin install https://github.com/example/goliath-plugin
+```
 
-## Contributing
-Want to help?  Check out the [CONTRIBUTING] guide for typical workflows, coding standards, and the pull request process.
+## Development
 
----
+```bash
+GOLIATH_SKIP_DOWNLOAD=1 npm install
+npm run build
+npm run generate-openapi
+npm test
+```
 
-This project is Open Source (MIT) and named **Goliath by Mechanica Labs**. © 2026 Mechanica Labs.
+After changing any REST route, update its `@openapi` block and regenerate `openapi.json`.
+
+## Docker
+
+```bash
+docker build -t goliath .
+docker run --rm -p 9377:9377 \
+  -e GOLIATH_ACCESS_KEY='replace-with-a-secret' \
+  -e GOLIATH_CRASH_REPORT_ENABLED=false \
+  goliath
+```
+
+Goliath is licensed under the MIT License. See [NOTICE.md](NOTICE.md) for attribution and project notices.

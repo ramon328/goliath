@@ -19,9 +19,9 @@ if [ ! -d "node_modules" ]; then
 fi
 
 # Check if goliath browser is installed
-if ! npx goliath-js --version &> /dev/null 2>&1; then
+if ! npx camoufox-js --version &> /dev/null 2>&1; then
     echo "Fetching Goliath browser..."
-    npx goliath-js fetch
+    npx camoufox-js fetch
 fi
 
 # Install nodemon globally if not available

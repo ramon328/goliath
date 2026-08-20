@@ -1,5 +1,5 @@
-import { Goliath, launchOptions } from 'goliath-js';
-import { VirtualDisplay } from 'goliath-js/dist/virtdisplay.js';
+import { launchOptions } from 'camoufox-js';
+import { VirtualDisplay } from 'camoufox-js/dist/virtdisplay.js';
 import { firefox } from 'playwright-core';
 import express from 'express';
 import crypto from 'crypto';
@@ -36,7 +36,7 @@ import { coalesceInflight } from './lib/inflight.js';
 import { createReporter, createTabHealthTracker, collectResourceSnapshot, classifyProxyError, browserProcessTreeRssMb } from './lib/reporter.js';
 import { mountDocs } from './lib/openapi.js';
 import { initSentry, captureException as sentryCaptureException, setupExpressErrorHandler as setupSentryErrorHandler, flush as sentryFlush } from './lib/sentry.js';
-import { prepareExternalGoliathExecutable } from './lib/goliath-executable.js';
+import { prepareExternalGoliathExecutable } from './lib/camoufox-executable.js';
 
 const CONFIG = loadConfig();
 
@@ -581,10 +581,10 @@ function clearBrowserIdleTimer() {
 
 // Detects errors that retrying cannot recover from (e.g., Goliath binary
 // missing because postinstall was skipped). The user must run
-// `npx goliath-js fetch` and restart; looping on this wastes resources
+// `npx camoufox-js fetch` and restart; looping on this wastes resources
 // and buries the actionable error under noise.
 //
-// Sentinel: matches the human-readable message thrown by goliath-js's
+// Sentinel: matches the human-readable message thrown by camoufox-js's
 // FileNotFoundError in dist/pkgman.js (Version.fromPath). FileNotFoundError
 // is not exported from the public API, so substring matching is the only
 // available hook. If the upstream message changes, this regex needs an
@@ -597,7 +597,7 @@ function goliathInstallRemediation() {
   if (CONFIG.goliathExecutablePath) {
     return 'verify GOLIATH_EXECUTABLE points to a Goliath bundle with properties.json, version.json, and fontconfig/';
   }
-  return 'run `npx goliath-js fetch` then restart the server';
+  return 'run `npx camoufox-js fetch` then restart the server';
 }
 
 function scheduleBrowserWarmRetry(delayMs = 5000) {
