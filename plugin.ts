@@ -268,13 +268,14 @@ export default function register(api: PluginApi) {
 
   api.registerTool((ctx: ToolContext) => ({
     name: "goliath_click",
-    description: "Click an element in a Goliath tab by ref (e.g., e1) or CSS selector.",
+    description: "Click an element in a Goliath tab by ref (e.g., e1) or CSS selector, optionally with humanized pointer motion.",
     parameters: {
       type: "object",
       properties: {
         tabId: { type: "string", description: "Tab identifier" },
         ref: { type: "string", description: "Element ref from snapshot (e.g., e1)" },
         selector: { type: "string", description: "CSS selector (alternative to ref)" },
+        humanized: { type: "boolean", description: "Use curved pointer motion, hesitation, and variable click timing" },
       },
       required: ["tabId"],
     },
@@ -300,6 +301,7 @@ export default function register(api: PluginApi) {
         selector: { type: "string", description: "CSS selector (alternative to ref)" },
         text: { type: "string", description: "Text to type" },
         pressEnter: { type: "boolean", description: "Press Enter after typing" },
+        humanized: { type: "boolean", description: "Use variable character and punctuation-aware timing" },
       },
       required: ["tabId", "text"],
     },
@@ -366,6 +368,7 @@ export default function register(api: PluginApi) {
         tabId: { type: "string", description: "Tab identifier" },
         direction: { type: "string", enum: ["up", "down", "left", "right"] },
         amount: { type: "number", description: "Pixels to scroll" },
+        humanized: { type: "boolean", description: "Use a variable eased wheel cadence" },
       },
       required: ["tabId", "direction"],
     },
@@ -376,6 +379,24 @@ export default function register(api: PluginApi) {
         method: "POST",
         body: JSON.stringify({ ...rest, userId }),
       });
+      return toToolResult(result);
+    },
+  }));
+
+  api.registerTool((ctx: ToolContext) => ({
+    name: "goliath_behavior",
+    description: "Get bounded timing-diversity telemetry for a Goliath tab. This is a local heuristic, not third-party bot-test proof.",
+    parameters: {
+      type: "object",
+      properties: {
+        tabId: { type: "string", description: "Tab identifier" },
+      },
+      required: ["tabId"],
+    },
+    async execute(_id, params) {
+      const { tabId } = params as { tabId: string };
+      const userId = ctx.agentId || fallbackUserId;
+      const result = await fetchApi(baseUrl, `/tabs/${tabId}/behavior?userId=${encodeURIComponent(userId)}`);
       return toToolResult(result);
     },
   }));

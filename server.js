@@ -37,6 +37,15 @@ import { createReporter, createTabHealthTracker, collectResourceSnapshot, classi
 import { mountDocs } from './lib/openapi.js';
 import { initSentry, captureException as sentryCaptureException, setupExpressErrorHandler as setupSentryErrorHandler, flush as sentryFlush } from './lib/sentry.js';
 import { prepareExternalGoliathExecutable } from './lib/camoufox-executable.js';
+import { humanizedClick, humanizedOptions, humanizedScroll, humanizedType } from './lib/humanized-input.js';
+import { behaviorReport, createBehaviorTracker, recordBehaviorEvent } from './lib/behavior.js';
+import { applyFingerprintCoherence } from './lib/fingerprint.js';
+import {
+  beginSessionActivity,
+  endSessionActivity,
+  removeSessionIfCurrent,
+  sessionCanBeReaped,
+} from './lib/session-lifecycle.js';
 
 const CONFIG = loadConfig();
 
@@ -1111,7 +1120,7 @@ async function closeSession(userId, session, {
   }
 
   await session.context.close().catch(() => {});
-  sessions.delete(key);
+  removeSessionIfCurrent(sessions, key, session);
   await pluginEvents.emitAsync('session:destroyed', { userId: key, reason });
 
   refreshActiveTabsGauge();
@@ -1194,6 +1203,7 @@ async function getSession(userId, { trace = false } = {}) {
       }
       await pluginEvents.emitAsync('session:creating', { userId: key, contextOptions });
       const context = await b.newContext(contextOptions);
+      await applyFingerprintCoherence(context);
 
       let tracePath = null;
       if (trace) {
@@ -1208,7 +1218,14 @@ async function getSession(userId, { trace = false } = {}) {
         }
       }
 
-      const created = { context, tabGroups: new Map(), lastAccess: Date.now(), proxySessionId: sessionProxy?.sessionId || null, tracePath };
+      const created = {
+        context,
+        tabGroups: new Map(),
+        lastAccess: Date.now(),
+        activeOperations: 0,
+        proxySessionId: sessionProxy?.sessionId || null,
+        tracePath,
+      };
       sessions.set(key, created);
       await pluginEvents.emitAsync('session:created', { userId: key, context });
       log('info', 'session created', {
@@ -1482,6 +1499,8 @@ function createTabState(page) {
     navigateAbort: null,
     pressureObservedAt: Date.now(),
     pressureObservedToolCalls: 0,
+    pointer: null,
+    behavior: createBehaviorTracker(),
   };
 }
 
@@ -2594,65 +2613,75 @@ app.post('/tabs', async (req, res) => {
         );
       }
       let session = await getSession(userId, { trace: !!trace });
+      let activitySession = session;
+      beginSessionActivity(activitySession);
+      try {
+        let totalTabs = 0;
+        for (const group of session.tabGroups.values()) totalTabs += group.size;
       
-      let totalTabs = 0;
-      for (const group of session.tabGroups.values()) totalTabs += group.size;
-      
-      // Recycle oldest tab when limits are reached instead of rejecting
-      if (totalTabs >= MAX_TABS_PER_SESSION || getTotalTabCount() >= MAX_TABS_GLOBAL) {
-        const recycled = await recycleOldestTab(session, req.reqId, userId);
-        if (!recycled) {
-          throw Object.assign(new Error('Maximum tabs per session reached'), { statusCode: 429 });
-        }
-      }
-      
-      const group = getTabGroup(session, resolvedSessionKey);
-      
-      const page = await session.context.newPage();
-      const tabId = fly.makeTabId();
-      let tabState = createTabState(page);
-      attachDownloadListener(tabState, tabId, log, pluginEvents, userId);
-      group.set(tabId, tabState);
-      attachPopupHandler(page, userId, resolvedSessionKey);
-      refreshActiveTabsGauge();
-      
-      if (url) {
-        const urlErr = validateUrl(url);
-        if (urlErr) throw Object.assign(new Error(urlErr), { statusCode: 400 });
-        tabState.lastRequestedUrl = url;
-        try {
-          await withPageLoadDuration('open_url', () => page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }));
-        } catch (navErr) {
-          if ((isProxyError(navErr) || isTimeoutError(navErr)) && proxyPool?.canRotateSessions) {
-            log('warn', 'tab create navigate failed, retrying with fresh proxy', {
-              reqId: req.reqId, tabId, error: navErr.message,
-            });
-            browserRestartsTotal.labels('proxy_retry').inc();
-            const key = normalizeUserId(userId);
-            const oldSession = sessions.get(key);
-            if (oldSession) {
-              await closeSession(key, oldSession, { reason: 'proxy_retry_rotate', clearDownloads: true, clearLocks: true });
-            }
-            session = await getSession(userId, { trace: !!trace });
-            const retryGroup = getTabGroup(session, resolvedSessionKey);
-            const retryPage = await session.context.newPage();
-            tabState = createTabState(retryPage);
-            tabState.lastRequestedUrl = url;
-            attachDownloadListener(tabState, tabId, log, pluginEvents, userId);
-            retryGroup.set(tabId, tabState);
-            attachPopupHandler(retryPage, userId, resolvedSessionKey);
-            refreshActiveTabsGauge();
-            await withPageLoadDuration('open_url', () => retryPage.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }));
-          } else {
-            throw navErr;
+        // Recycle oldest tab when limits are reached instead of rejecting
+        if (totalTabs >= MAX_TABS_PER_SESSION || getTotalTabCount() >= MAX_TABS_GLOBAL) {
+          const recycled = await recycleOldestTab(session, req.reqId, userId);
+          if (!recycled) {
+            throw Object.assign(new Error('Maximum tabs per session reached'), { statusCode: 429 });
           }
         }
-        tabState.visitedUrls.add(url);
+
+        const group = getTabGroup(session, resolvedSessionKey);
+
+        let page = await session.context.newPage();
+        const tabId = fly.makeTabId();
+        let tabState = createTabState(page);
+        attachDownloadListener(tabState, tabId, log, pluginEvents, userId);
+        group.set(tabId, tabState);
+        attachPopupHandler(page, userId, resolvedSessionKey);
+        refreshActiveTabsGauge();
+
+        if (url) {
+          const urlErr = validateUrl(url);
+          if (urlErr) throw Object.assign(new Error(urlErr), { statusCode: 400 });
+          tabState.lastRequestedUrl = url;
+          try {
+            await withPageLoadDuration('open_url', () => page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }));
+          } catch (navErr) {
+            if ((isProxyError(navErr) || isTimeoutError(navErr)) && proxyPool?.canRotateSessions) {
+              log('warn', 'tab create navigate failed, retrying with fresh proxy', {
+                reqId: req.reqId, tabId, error: navErr.message,
+              });
+              browserRestartsTotal.labels('proxy_retry').inc();
+              const key = normalizeUserId(userId);
+              const oldSession = sessions.get(key);
+              if (oldSession) {
+                endSessionActivity(activitySession);
+                activitySession = null;
+                await closeSession(key, oldSession, { reason: 'proxy_retry_rotate', clearDownloads: true, clearLocks: true });
+              }
+              session = await getSession(userId, { trace: !!trace });
+              activitySession = session;
+              beginSessionActivity(activitySession);
+              const retryGroup = getTabGroup(session, resolvedSessionKey);
+              const retryPage = await session.context.newPage();
+              page = retryPage;
+              tabState = createTabState(retryPage);
+              tabState.lastRequestedUrl = url;
+              attachDownloadListener(tabState, tabId, log, pluginEvents, userId);
+              retryGroup.set(tabId, tabState);
+              attachPopupHandler(retryPage, userId, resolvedSessionKey);
+              refreshActiveTabsGauge();
+              await withPageLoadDuration('open_url', () => retryPage.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }));
+            } else {
+              throw navErr;
+            }
+          }
+          tabState.visitedUrls.add(url);
+        }
+
+        pluginEvents.emit('tab:created', { userId, tabId, page, url: page.url() });
+        log('info', 'tab created', { reqId: req.reqId, tabId, userId, sessionKey: resolvedSessionKey, url: page.url() });
+        return { tabId, url: page.url() };
+      } finally {
+        if (activitySession) endSessionActivity(activitySession);
       }
-      
-      pluginEvents.emit('tab:created', { userId, tabId, page, url: page.url() });
-      log('info', 'tab created', { reqId: req.reqId, tabId, userId, sessionKey: resolvedSessionKey, url: page.url() });
-      return { tabId, url: page.url() };
     })(), requestTimeoutMs(), 'tab create');
 
     res.json(result);
@@ -3192,6 +3221,17 @@ app.post('/tabs/:tabId/wait', async (req, res) => {
  *                 description: CSS selector fallback.
  *               doubleClick:
  *                 type: boolean
+ *               humanized:
+ *                 description: Use curved pointer motion, hesitation, micro-movements, and variable click timing.
+ *                 oneOf:
+ *                   - type: boolean
+ *                   - type: object
+ *                     properties:
+ *                       enabled:
+ *                         type: boolean
+ *                       profile:
+ *                         type: string
+ *                         enum: [fast, balanced, deliberate]
  *               coordinates:
  *                 type: object
  *                 properties:
@@ -3223,7 +3263,8 @@ app.post('/tabs/:tabId/click', async (req, res) => {
   const tabId = req.params.tabId;
   
   try {
-    const { userId, ref, selector } = req.body;
+    const { userId, ref, selector, doubleClick = false } = req.body;
+    const inputConfig = humanizedOptions(req.body.humanized);
     if (!userId) return res.status(400).json({ error: 'userId required' });
     const session = sessions.get(normalizeUserId(userId));
     const found = session && findTab(session, tabId);
@@ -3237,6 +3278,7 @@ app.post('/tabs/:tabId/click', async (req, res) => {
       return res.status(400).json({ error: 'ref or selector required' });
     }
     
+    let inputResult = { mode: 'direct' };
     const result = await withUserLimit(userId, () => withTabLock(tabId, async () => {
       const clickStart = Date.now();
       const remainingBudget = () => Math.max(0, HANDLER_TIMEOUT_MS - 2000 - (Date.now() - clickStart));
@@ -3267,10 +3309,19 @@ app.post('/tabs/:tabId/click', async (req, res) => {
       
       const doClick = async (locatorOrSelector, isLocator) => {
         const locator = isLocator ? locatorOrSelector : tabState.page.locator(locatorOrSelector);
+
+        if (inputConfig.enabled) {
+          inputResult = await humanizedClick(tabState.page, locator, tabState, {
+            profile: inputConfig.profile,
+            doubleClick,
+            record: (type, detail) => recordBehaviorEvent(tabState.behavior, type, detail),
+          });
+          return;
+        }
         
         if (onGoogleSerp) {
           try {
-            await locator.click({ timeout: 3000, force: true });
+            await locator.click({ timeout: 3000, force: true, clickCount: doubleClick ? 2 : 1 });
           } catch (forceErr) {
             log('warn', 'google force click failed, trying mouse sequence');
             await dispatchMouseSequence(locator);
@@ -3280,13 +3331,13 @@ app.post('/tabs/:tabId/click', async (req, res) => {
         
         try {
           // First try normal click (respects visibility, enabled, not-obscured)
-          await locator.click({ timeout: 3000 });
+          await locator.click({ timeout: 3000, clickCount: doubleClick ? 2 : 1 });
         } catch (err) {
           // Fallback 1: If intercepted by overlay, retry with force
           if (err.message.includes('intercepts pointer events')) {
             log('warn', 'click intercepted, retrying with force');
             try {
-              await locator.click({ timeout: 3000, force: true });
+              await locator.click({ timeout: 3000, force: true, clickCount: doubleClick ? 2 : 1 });
             } catch (forceErr) {
               // Fallback 2: Full mouse event sequence for stubborn JS handlers
               log('warn', 'force click failed, trying mouse sequence');
@@ -3364,8 +3415,11 @@ app.post('/tabs/:tabId/click', async (req, res) => {
       return { ok: true, url: newUrl, refsAvailable: tabState.refs.size > 0 };
     }));
     
-    log('info', 'clicked', { reqId: req.reqId, tabId, url: result.url });
-    pluginEvents.emit('tab:click', { userId: req.body.userId, tabId, ref: req.body.ref, selector: req.body.selector });
+    if (!inputConfig.enabled) recordBehaviorEvent(tabState.behavior, 'click', { mode: 'direct' });
+    result.input = inputResult;
+    result.behavior = behaviorReport(tabState.behavior);
+    log('info', 'clicked', { reqId: req.reqId, tabId, url: result.url, inputMode: inputResult.mode });
+    pluginEvents.emit('tab:click', { userId: req.body.userId, tabId, ref: req.body.ref, selector: req.body.selector, humanized: inputConfig.enabled });
     res.json(result);
   } catch (err) {
     log('error', 'click failed', { reqId: req.reqId, tabId, error: err.message });
@@ -3424,6 +3478,23 @@ app.post('/tabs/:tabId/click', async (req, res) => {
  *               clear:
  *                 type: boolean
  *                 description: Clear field before typing.
+ *               mode:
+ *                 type: string
+ *                 enum: [fill, keyboard]
+ *               delay:
+ *                 type: integer
+ *                 description: Fixed per-character delay for keyboard mode when humanized is disabled.
+ *               humanized:
+ *                 description: Type with variable per-character and punctuation-aware pauses.
+ *                 oneOf:
+ *                   - type: boolean
+ *                   - type: object
+ *                     properties:
+ *                       enabled:
+ *                         type: boolean
+ *                       profile:
+ *                         type: string
+ *                         enum: [fast, balanced, deliberate]
  *               submit:
  *                 type: boolean
  *                 description: Press Enter after typing.
@@ -3452,6 +3523,7 @@ app.post('/tabs/:tabId/type', async (req, res) => {
   
   try {
     const { userId, ref, selector, text, mode = 'fill', delay = 30, submit = false, pressEnter = false } = req.body;
+    const inputConfig = humanizedOptions(req.body.humanized);
     const session = sessions.get(normalizeUserId(userId));
     const found = session && findTab(session, tabId);
     if (!found) return tabNotFoundResponse(res, req.params.tabId || req.body?.tabId);
@@ -3472,6 +3544,7 @@ app.post('/tabs/:tabId/type', async (req, res) => {
     }
     const shouldSubmit = submit || pressEnter;
     
+    let inputResult = { mode: mode === 'keyboard' ? 'keyboard-fixed-delay' : 'fill' };
     await withTabLock(tabId, async () => {
       // Resolve and focus the target if ref/selector provided
       let locator = null;
@@ -3485,7 +3558,19 @@ app.post('/tabs/:tabId/type', async (req, res) => {
         if (!locator) { const maxRef = tabState.refs.size > 0 ? `e${tabState.refs.size}` : 'none'; throw new StaleRefsError(ref, maxRef, tabState.refs.size); }
       }
       
-      if (mode === 'fill') {
+      if (inputConfig.enabled) {
+        if (locator) {
+          if (mode === 'fill') await locator.fill('', { timeout: 10000 });
+          await locator.focus({ timeout: 10000 });
+        } else if (selector) {
+          if (mode === 'fill') await tabState.page.fill(selector, '', { timeout: 10000 });
+          await tabState.page.focus(selector, { timeout: 10000 });
+        }
+        inputResult = await humanizedType(tabState.page, text, {
+          profile: inputConfig.profile,
+          record: (type, detail) => recordBehaviorEvent(tabState.behavior, type, detail),
+        });
+      } else if (mode === 'fill') {
         if (locator) {
           await locator.fill(text, { timeout: 10000 });
         } else {
@@ -3500,11 +3585,15 @@ app.post('/tabs/:tabId/type', async (req, res) => {
         }
         await tabState.page.keyboard.type(text, { delay });
       }
-      if (shouldSubmit) await tabState.page.keyboard.press('Enter');
+      if (shouldSubmit) {
+        await tabState.page.keyboard.press('Enter');
+        recordBehaviorEvent(tabState.behavior, 'key', { category: 'submit' });
+      }
     });
     
-    pluginEvents.emit('tab:type', { userId: req.body.userId, tabId, text: req.body.text, ref: req.body.ref, mode: req.body.mode || 'fill' });
-    res.json({ ok: true });
+    if (!inputConfig.enabled) recordBehaviorEvent(tabState.behavior, 'type', { mode });
+    pluginEvents.emit('tab:type', { userId: req.body.userId, tabId, text: req.body.text, ref: req.body.ref, mode: req.body.mode || 'fill', humanized: inputConfig.enabled });
+    res.json({ ok: true, input: inputResult, behavior: behaviorReport(tabState.behavior) });
   } catch (err) {
     log('error', 'type failed', { reqId: req.reqId, error: err.message });
     if (err.message?.includes('timed out') || err.message?.includes('not an <input>')) {
@@ -3587,6 +3676,7 @@ app.post('/tabs/:tabId/press', async (req, res) => {
     
     await withTabLock(tabId, async () => {
       await tabState.page.keyboard.press(key);
+      recordBehaviorEvent(tabState.behavior, 'key', { category: 'press' });
     });
     
     pluginEvents.emit('tab:press', { userId, tabId, key });
@@ -3626,6 +3716,17 @@ app.post('/tabs/:tabId/press', async (req, res) => {
  *               amount:
  *                 type: integer
  *                 description: Pixels to scroll.
+ *               humanized:
+ *                 description: Split the scroll into variable, eased wheel pulses.
+ *                 oneOf:
+ *                   - type: boolean
+ *                   - type: object
+ *                     properties:
+ *                       enabled:
+ *                         type: boolean
+ *                       profile:
+ *                         type: string
+ *                         enum: [fast, balanced, deliberate]
  *     responses:
  *       200:
  *         description: Scroll result.
@@ -3646,6 +3747,7 @@ app.post('/tabs/:tabId/press', async (req, res) => {
 app.post('/tabs/:tabId/scroll', async (req, res) => {
   try {
     const { userId, direction = 'down', amount = 500 } = req.body;
+    const inputConfig = humanizedOptions(req.body.humanized);
     const session = sessions.get(normalizeUserId(userId));
     const found = session && findTab(session, req.params.tabId);
     if (!found) return tabNotFoundResponse(res, req.params.tabId || req.body?.tabId);
@@ -3654,19 +3756,71 @@ app.post('/tabs/:tabId/scroll', async (req, res) => {
     const { tabState } = found;
     tabState.toolCalls++; tabState.consecutiveTimeouts = 0; tabState.consecutiveFailures = 0;
     
+    let inputResult = { mode: 'direct', pulses: 1 };
     await withTabLock(req.params.tabId, async () => {
-      const isVertical = direction === 'up' || direction === 'down';
-      const delta = (direction === 'up' || direction === 'left') ? -amount : amount;
-      await tabState.page.mouse.wheel(isVertical ? 0 : delta, isVertical ? delta : 0);
+      if (inputConfig.enabled) {
+        inputResult = await humanizedScroll(tabState.page, direction, amount, {
+          profile: inputConfig.profile,
+          record: (type, detail) => recordBehaviorEvent(tabState.behavior, type, detail),
+        });
+      } else {
+        const isVertical = direction === 'up' || direction === 'down';
+        const delta = (direction === 'up' || direction === 'left') ? -amount : amount;
+        await tabState.page.mouse.wheel(isVertical ? 0 : delta, isVertical ? delta : 0);
+        recordBehaviorEvent(tabState.behavior, 'wheel', { deltaX: isVertical ? 0 : delta, deltaY: isVertical ? delta : 0 });
+      }
       await tabState.page.waitForTimeout(300);
     });
     
-    pluginEvents.emit('tab:scroll', { userId, tabId: req.params.tabId, direction, amount });
-    res.json({ ok: true });
+    pluginEvents.emit('tab:scroll', { userId, tabId: req.params.tabId, direction, amount, humanized: inputConfig.enabled });
+    res.json({ ok: true, input: inputResult, behavior: behaviorReport(tabState.behavior) });
   } catch (err) {
     log('error', 'scroll failed', { reqId: req.reqId, error: err.message });
     handleRouteError(err, req, res);
   }
+});
+
+/**
+ * @openapi
+ * /tabs/{tabId}/behavior:
+ *   get:
+ *     tags: [Interaction]
+ *     summary: Get behavioral timing telemetry
+ *     description: >
+ *       Reports bounded, in-memory event timing diversity for the tab. The assessment
+ *       is a local heuristic and does not claim acceptance by third-party bot detectors.
+ *     parameters:
+ *       - name: tabId
+ *         in: path
+ *         required: true
+ *         schema:
+ *           type: string
+ *       - name: userId
+ *         in: query
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Behavioral timing report.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *       404:
+ *         description: Tab not found.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ */
+app.get('/tabs/:tabId/behavior', async (req, res) => {
+  const userId = req.query.userId;
+  const session = sessions.get(normalizeUserId(userId));
+  const found = session && findTab(session, req.params.tabId);
+  if (!found) return tabNotFoundResponse(res, req.params.tabId);
+  session.lastAccess = Date.now();
+  res.json({ ok: true, tabId: req.params.tabId, ...behaviorReport(found.tabState.behavior) });
 });
 
 // Viewport
@@ -4955,7 +5109,7 @@ app.delete('/sessions/:userId', authMiddleware(), async (req, res) => {
 setInterval(() => {
   const now = Date.now();
   for (const [userId, session] of Array.from(sessions.entries())) {
-    if (now - session.lastAccess > SESSION_TIMEOUT_MS) {
+    if (sessionCanBeReaped(session) && now - session.lastAccess > SESSION_TIMEOUT_MS) {
       session._closing = true;
       const idleMs = now - session.lastAccess;
       sessionsExpiredTotal.inc();
@@ -4988,7 +5142,7 @@ if (FLY_MACHINE_ID) {
       let oldestKey = null;
       let oldestAccess = Infinity;
       for (const [key, session] of sessions) {
-        if (session._closing) continue;
+        if (!sessionCanBeReaped(session)) continue;
         if (session.lastAccess < oldestAccess) {
           oldestAccess = session.lastAccess;
           oldestKey = key;
@@ -5021,8 +5175,11 @@ if (FLY_MACHINE_ID) {
 setInterval(() => {
   const now = Date.now();
   for (const [userId, session] of sessions) {
+    if (!sessionCanBeReaped(session)) continue;
     for (const [listItemId, group] of session.tabGroups) {
       for (const [tabId, tabState] of group) {
+        const lockState = pressureLockState(tabId);
+        if (lockState.active || lockState.queued > 0) continue;
         if (!tabState._lastReaperCheck) {
           tabState._lastReaperCheck = now;
           tabState._lastReaperToolCalls = tabState.toolCalls;
@@ -5049,7 +5206,7 @@ setInterval(() => {
       }
     }
     // Clean up sessions with zero tabs remaining -- free browser context memory
-    if (session.tabGroups.size === 0) {
+    if (session.tabGroups.size === 0 && sessionCanBeReaped(session)) {
       session._closing = true;
       log('info', 'session empty after tab reaper, closing', { userId });
       closeSession(userId, session, { reason: 'tab_reaper_empty_session', clearDownloads: true, clearLocks: true }).catch(() => {});

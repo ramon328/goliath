@@ -29,6 +29,20 @@ curl -sS 'http://localhost:9377/tabs/TAB_ID/snapshot?userId=agent1'
 
 The normal interaction loop is: create a tab, navigate, request a snapshot, act using element references such as `e1`, then request a fresh snapshot after navigation.
 
+## Humanized input and telemetry
+
+Click, type, and scroll requests accept `"humanized": true`. The API then uses curved pointer trajectories, bounded jitter and hesitation, variable key timing, or eased wheel pulses instead of a single instant automation event. An object form can select the `fast`, `balanced`, or `deliberate` profile.
+
+```bash
+curl -sS -X POST http://localhost:9377/tabs/TAB_ID/click \
+  -H 'Content-Type: application/json' \
+  -d '{"userId":"agent1","ref":"e1","humanized":{"profile":"balanced"}}'
+
+curl -sS 'http://localhost:9377/tabs/TAB_ID/behavior?userId=agent1'
+```
+
+Behavior reports retain at most 512 in-memory events and summarize timing entropy and variance. Their `assessment` is a local diversity heuristic, not proof that a third-party CAPTCHA or bot detector will accept a session.
+
 ## Security
 
 Set `GOLIATH_ACCESS_KEY` before exposing Goliath beyond a trusted loopback or private network. Send it as `Authorization: Bearer <key>`. Sensitive cookie and trace endpoints can additionally use `GOLIATH_API_KEY`; administrative shutdown can use `GOLIATH_ADMIN_KEY`.
@@ -61,9 +75,12 @@ GOLIATH_SKIP_DOWNLOAD=1 npm install
 npm run build
 npm run generate-openapi
 npm test
+npm run benchmark:behavior
 ```
 
 After changing any REST route, update its `@openapi` block and regenerate `openapi.json`.
+
+The behavior benchmark runs 26 local synthetic gates across semantic, spatial, timing, grid, multi-step, unfamiliar-schema, typing, and scrolling cases. It uses deterministic gate solvers to measure the interaction layer, so its pass rate does not measure autonomous reasoning or real CAPTCHA acceptance. TLS/JA3 and IP reputation also require separate external validation.
 
 ## Docker
 

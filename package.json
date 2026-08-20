@@ -92,6 +92,10 @@
         "description": "Scroll page up/down/left/right"
       },
       {
+        "name": "goliath_behavior",
+        "description": "Get bounded behavioral timing-diversity telemetry"
+      },
+      {
         "name": "goliath_screenshot",
         "description": "Capture page screenshot"
       },
@@ -118,6 +122,7 @@
     "prepublishOnly": "npm run build && npm run generate-openapi && npm test",
     "start": "node server.js",
     "test": "NODE_OPTIONS='--experimental-vm-modules' jest --runInBand",
+    "benchmark:behavior": "node scripts/behavioral-gate-harness.js",
     "plugin": "node scripts/plugin.js",
     "generate-openapi": "node scripts/generate-openapi.js",
     "version:sync": "node scripts/sync-version.js",

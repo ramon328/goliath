@@ -852,6 +852,30 @@
                   "doubleClick": {
                     "type": "boolean"
                   },
+                  "humanized": {
+                    "description": "Use curved pointer motion, hesitation, micro-movements, and variable click timing.",
+                    "oneOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "profile": {
+                            "type": "string",
+                            "enum": [
+                              "fast",
+                              "balanced",
+                              "deliberate"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  },
                   "coordinates": {
                     "type": "object",
                     "properties": {
@@ -945,6 +969,41 @@
                   "clear": {
                     "type": "boolean",
                     "description": "Clear field before typing."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "fill",
+                      "keyboard"
+                    ]
+                  },
+                  "delay": {
+                    "type": "integer",
+                    "description": "Fixed per-character delay for keyboard mode when humanized is disabled."
+                  },
+                  "humanized": {
+                    "description": "Type with variable per-character and punctuation-aware pauses.",
+                    "oneOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "profile": {
+                            "type": "string",
+                            "enum": [
+                              "fast",
+                              "balanced",
+                              "deliberate"
+                            ]
+                          }
+                        }
+                      }
+                    ]
                   },
                   "submit": {
                     "type": "boolean",
@@ -1093,6 +1152,30 @@
                   "amount": {
                     "type": "integer",
                     "description": "Pixels to scroll."
+                  },
+                  "humanized": {
+                    "description": "Split the scroll into variable, eased wheel pulses.",
+                    "oneOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "profile": {
+                            "type": "string",
+                            "enum": [
+                              "fast",
+                              "balanced",
+                              "deliberate"
+                            ]
+                          }
+                        }
+                      }
+                    ]
                   }
                 }
               }
@@ -1111,6 +1194,55 @@
                       "type": "boolean"
                     }
                   }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tab not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tabs/{tabId}/behavior": {
+      "get": {
+        "tags": [
+          "Interaction"
+        ],
+        "summary": "Get behavioral timing telemetry",
+        "description": "Reports bounded, in-memory event timing diversity for the tab. The assessment is a local heuristic and does not claim acceptance by third-party bot detectors.\n",
+        "parameters": [
+          {
+            "name": "tabId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Behavioral timing report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
                 }
               }
             }
