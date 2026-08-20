@@ -40,6 +40,7 @@ import { prepareExternalGoliathExecutable } from './lib/camoufox-executable.js';
 import { humanizedClick, humanizedOptions, humanizedScroll, humanizedType } from './lib/humanized-input.js';
 import { behaviorReport, createBehaviorTracker, recordBehaviorEvent } from './lib/behavior.js';
 import { applyFingerprintCoherence } from './lib/fingerprint.js';
+import tui from './lib/tui.js';
 import {
   beginSessionActivity,
   endSessionActivity,
@@ -6219,7 +6220,34 @@ mountDocs(app);
 // --- Sentry Express error handler (after all routes, before app.listen) ---
 setupSentryErrorHandler(app);
 
+/**
+ * Human-facing startup summary.
+ *
+ * Only rendered on an interactive terminal. Every other consumer of this
+ * process -- Docker logs, Fly, systemd, the crash reporter, anything piping
+ * stdout -- expects one JSON object per line, so a banner there would corrupt
+ * the log stream. The structured `server started` record is emitted either way.
+ */
+function printStartupBanner() {
+  if (!process.stdout.isTTY) return;
+
+  const guarded = Boolean(CONFIG.accessKey);
+  tui.banner(`v${_pkgVersion}`);
+  tui.kv([
+    ['Server', `http://localhost:${PORT}`],
+    ['Docs', `http://localhost:${PORT}/docs`],
+    ['Plugins', loadedPlugins.length ? loadedPlugins.join(', ') : 'none'],
+    ['Access key', guarded ? tui.style.green('set') : tui.style.yellow('not set')],
+  ]);
+  tui.line();
+  if (!guarded) {
+    tui.warn('GOLIATH_ACCESS_KEY is not set — do not expose this port beyond localhost.');
+    tui.line();
+  }
+}
+
 const server = app.listen(PORT, async () => {
+  printStartupBanner();
   startMemoryReporter();
   refreshActiveTabsGauge();
   refreshTabLockQueueDepth();

@@ -6,14 +6,57 @@ Goliath is an agent-first browser automation server built on the Camoufox Firefo
 
 ## Quick start
 
-Requires Node.js 22 or newer.
+Requires Node.js 22 or newer, plus `git`.
+
+One command clones the repository, installs everything, and leaves a server running:
 
 ```bash
-git clone https://github.com/Mechanica-Labs/goliath.git
-cd goliath
-npm install
-npm start
+curl -fsSL https://raw.githubusercontent.com/ramon328/goliath/main/scripts/bootstrap.sh | bash
 ```
+
+That clones into `~/goliath`, installs npm dependencies and the browser runtime, starts the server in the background on `http://localhost:9377`, and waits until it answers a health check before returning.
+
+The bootstrap is idempotent and non-destructive. Pointed at an existing checkout it fast-forwards that checkout instead of cloning again, skips the update when there are local changes, and refuses to touch a directory it did not create.
+
+```bash
+# Options: flags or the matching environment variables
+curl -fsSL .../bootstrap.sh | bash -s -- --dir ~/apps/goliath --port 9500
+curl -fsSL .../bootstrap.sh | bash -s -- --foreground   # do not detach
+curl -fsSL .../bootstrap.sh | bash -s -- --no-start     # install only
+```
+
+### Manual install
+
+```bash
+git clone https://github.com/ramon328/goliath.git
+cd goliath
+npm run setup
+npm run up
+```
+
+`npm run setup` prepares a working install: it checks the environment, installs npm dependencies, downloads the browser runtime (~300 MB, once), and verifies the result. It is idempotent, so re-running it only fills in what is missing.
+
+```bash
+npm run setup                     # full setup
+npm run doctor                    # report install status, change nothing
+npm run install:browser           # runtime only, skip npm dependencies
+node scripts/install.js --force   # reinstall the runtime
+```
+
+A plain `npm install` still downloads the runtime through the postinstall hook. Set `GOLIATH_SKIP_DOWNLOAD=1` to skip it and fetch the runtime later with `npm run install:browser`.
+
+### Running the server
+
+```bash
+npm start        # foreground — use this in Docker or under a supervisor
+npm run up       # background, waits until /health passes, then returns
+npm run status   # is it up, on which port, since when
+npm run logs     # last 60 log lines (-f to follow)
+npm run down     # stop it
+npm run restart
+```
+
+Background state lives in `.goliath/` inside the checkout — a PID file and the server log — so several checkouts on one machine each track their own process. A start that never becomes healthy is stopped again rather than left half-running, and the tail of the log is printed.
 
 The server listens on `http://localhost:9377`. API documentation is available at `http://localhost:9377/docs`, and the machine-readable specification is at `/openapi.json`.
 
@@ -55,9 +98,13 @@ export GOLIATH_CRASH_REPORT_ENABLED=true
 
 ## Browser runtime
 
-The product and API are named Goliath; the downloadable browser runtime is provided by the public `camoufox-js` package. `npm install` downloads the compatible runtime. To skip that download in CI, set `GOLIATH_SKIP_DOWNLOAD=1`.
+The product and API are named Goliath; the downloadable browser runtime is provided by the public `camoufox-js` package. `npm install` and `npm run setup` both download the compatible runtime. To skip that download in CI, set `GOLIATH_SKIP_DOWNLOAD=1`.
+
+The runtime is staged to a temporary file before an existing install is replaced, so a failed or interrupted download leaves the previous working runtime in place. Run `npm run doctor` to check what is installed and where.
 
 An existing compatible executable can be supplied with `GOLIATH_EXECUTABLE`. The legacy `CAMOUFOX_EXECUTABLE`, `CAMOUFOX_EXECUTABLE_PATH`, and `CAMOFOX_EXECUTABLE_PATH` aliases are also accepted.
+
+Terminal output adapts to its environment: it is colorized and animated on an interactive terminal, and plain single-line text when piped or in CI. Set `NO_COLOR=1` to disable color, or `GOLIATH_ASCII=1` to replace box-drawing glyphs with ASCII.
 
 ## Plugins
 

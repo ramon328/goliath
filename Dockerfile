@@ -40,12 +40,14 @@ WORKDIR /app
 
 COPY package.json package-lock.json ./
 COPY scripts/ ./scripts/
+# lib/ must land before `npm ci`: the postinstall hook imports lib/browser-install.js
+# and lib/tui.js to download the browser runtime and render its progress.
+COPY lib/ ./lib/
 # The package postinstall downloads the pinned camoufox-js browser release.
 RUN npm ci --omit=dev
 
 COPY server.js ./
 COPY goliath.config.json ./
-COPY lib/ ./lib/
 COPY plugins/ ./plugins/
 COPY scripts/ ./scripts/
 

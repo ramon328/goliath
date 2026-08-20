@@ -12,17 +12,9 @@ while getopts "p:" opt; do
 done
 export GOLIATH_PORT
 
-# Install deps if needed
-if [ ! -d "node_modules" ]; then
-    echo "Installing dependencies..."
-    npm install
-fi
-
-# Check if goliath browser is installed
-if ! npx camoufox-js --version &> /dev/null 2>&1; then
-    echo "Fetching Goliath browser..."
-    npx camoufox-js fetch
-fi
+# Install dependencies and the browser runtime. Both steps are idempotent:
+# npm run setup reports what is already present and only downloads what is missing.
+npm run setup || exit 1
 
 # Install nodemon globally if not available
 if ! command -v nodemon &> /dev/null; then

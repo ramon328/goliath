@@ -120,7 +120,15 @@
   "scripts": {
     "build": "tsc -p .",
     "prepublishOnly": "npm run build && npm run generate-openapi && npm test",
+    "setup": "node scripts/install.js",
+    "doctor": "node scripts/install.js --check",
+    "install:browser": "node scripts/install.js --skip-deps",
     "start": "node server.js",
+    "up": "node scripts/service.js up",
+    "down": "node scripts/service.js down",
+    "restart": "node scripts/service.js restart",
+    "status": "node scripts/service.js status",
+    "logs": "node scripts/service.js logs",
     "test": "NODE_OPTIONS='--experimental-vm-modules' jest --runInBand",
     "benchmark:behavior": "node scripts/behavioral-gate-harness.js",
     "plugin": "node scripts/plugin.js",
@@ -128,7 +136,7 @@
     "version:sync": "node scripts/sync-version.js",
     "version": "node scripts/sync-version.js && node scripts/generate-openapi.js && git add goliath.config.json openclaw.plugin.json openapi.json",
     "postinstall": "node scripts/postinstall.js",
-    "fetch-bin": "npx camoufox-js fetch"
+    "fetch-bin": "node scripts/install.js --skip-deps"
   },
   "dependencies": {
     "camoufox-js": "^0.12.0",
