@@ -1,0 +1,10 @@
+{
+  "id": "goliath",
+  "name": "Goliath",
+  "version": "1.6.0",
+  "plugins": {
+    "youtube": { "enabled": true },
+    "persistence": { "enabled": true },
+    "vnc": { "enabled": false, "resolution": "1920x1080" }
+  }
+}
